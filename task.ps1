@@ -32,9 +32,9 @@ Write-Host "Creating a resource group $resourceGroupName ..."
 New-AzResourceGroup -Name $resourceGroupName -Location $location
 
 Write-Host "Creating web network security group..."
-$webHttpRule = New-AzNetworkSecurityRuleConfig -Name "web" -Description "Allow HTTP, HTTPS and app backend port 8080" `
+$webHttpRule = New-AzNetworkSecurityRuleConfig -Name "web" -Description "Allow HTTP" `
    -Access Allow -Protocol Tcp -Direction Inbound -Priority 100 -SourceAddressPrefix `
-   Internet -SourcePortRange * -DestinationAddressPrefix * -DestinationPortRange 80,443,8080
+   Internet -SourcePortRange * -DestinationAddressPrefix * -DestinationPortRange 80,443
 $webNsg = New-AzNetworkSecurityGroup -ResourceGroupName $resourceGroupName -Location $location -Name `
    $webSubnetName -SecurityRules $webHttpRule
 
@@ -67,6 +67,23 @@ for (($zone = 1); ($zone -le 2); ($zone++) ) {
    -VirtualNetworkName $virtualNetworkName `
    -SshKeyName $sshKeyName `
    -Credential $vmCredential
+
+   # Dedicated rules for the app backend port 8080 on the web VM's NIC NSG:
+   # only VNet clients (load-balanced traffic keeps the client's VNet source IP)
+   # and Azure Load Balancer health probes are allowed - not the Internet.
+   $vmNsg = Get-AzNetworkSecurityGroup -ResourceGroupName $resourceGroupName -Name $vmName
+   $vmNsg | Add-AzNetworkSecurityRuleConfig -Name "app-8080-vnet" `
+      -Description "Allow app port 8080 from VNet clients (via load balancer)" `
+      -Access Allow -Protocol Tcp -Direction Inbound -Priority 900 `
+      -SourceAddressPrefix VirtualNetwork -SourcePortRange * `
+      -DestinationAddressPrefix * -DestinationPortRange 8080 | Out-Null
+   $vmNsg | Add-AzNetworkSecurityRuleConfig -Name "app-8080-lb-probe" `
+      -Description "Allow load balancer health probes on port 8080" `
+      -Access Allow -Protocol Tcp -Direction Inbound -Priority 910 `
+      -SourceAddressPrefix AzureLoadBalancer -SourcePortRange * `
+      -DestinationAddressPrefix * -DestinationPortRange 8080 | Out-Null
+   $vmNsg | Set-AzNetworkSecurityGroup
+
    $Params = @{
       ResourceGroupName  = $resourceGroupName
       VMName             = $vmName
