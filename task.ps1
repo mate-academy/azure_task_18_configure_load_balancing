@@ -136,6 +136,7 @@ $lbrule = @{
     IdleTimeoutInMinutes = '15'
     FrontendIpConfiguration = $feip
     BackendAddressPool = $bePool
+    Probe = $healthprobe
 }
 $rule = New-AzLoadBalancerRuleConfig @lbrule -EnableTcpReset
 
