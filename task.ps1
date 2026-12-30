@@ -98,19 +98,55 @@ $Records = @()
 $Records += New-AzPrivateDnsRecordConfig -IPv4Address $lbIpAddress
 New-AzPrivateDnsRecordSet -Name "todo" -RecordType A -ResourceGroupName $resourceGroupName -TTL 1800 -ZoneName $privateDnsZoneName -PrivateDnsRecords $Records
 
-# Prepare variables, required for creation and configuration of load balancer - 
+# Prepare variables, required for creation and configuration of load balancer -
 # you will need them to setup a load balancer 
 $webSubnetId = (Get-AzVirtualNetworkSubnetConfig -Name $webSubnetName -VirtualNetwork $virtualNetwork).Id
 
-# Write your code here -> 
 Write-Host "Creating a load balancer ..."
+$frontendIP = New-AzLoadBalancerFrontendIpConfig `
+    -Name $lbName `
+    -PrivateIpAddress $lbIpAddress `
+    -SubnetId $webSubnetId
 
+$bepool = New-AzLoadBalancerBackendAddressPoolConfig `
+    -Name BackendPool
 
-# Write-Host "Adding VMs to the backend pool"
-# $vms = Get-AzVm -ResourceGroupName $resourceGroupName | Where-Object {$_.Name.StartsWith($webVmName)}
-# foreach ($vm in $vms) {
-#    $nic = Get-AzNetworkInterface -ResourceGroupName $resourceGroupName | Where-Object {$_.Id -eq $vm.NetworkProfile.NetworkInterfaces.Id}    
-#    $ipCfg = $nic.IpConfigurations | Where-Object {$_.Primary} 
-#    $ipCfg.LoadBalancerBackendAddressPools.Add($bepool)
-#    Set-AzNetworkInterface -NetworkInterface $nic
-# }
+$probe = New-AzLoadBalancerProbeConfig `
+    -Name $lbName `
+    -Protocol HTTP `
+    -RequestPath / `
+    -Port 8080 `
+    -IntervalInSeconds 5 `
+    -ProbeCount 3
+
+$rule = New-AzLoadBalancerRuleConfig `
+    -Name $lbName `
+    -FrontendIpConfiguration $frontendIP `
+    -BackendAddressPool $bepool `
+    -Probe $probe `
+    -Protocol TCP `
+    -FrontendPort 80 `
+    -BackendPort 8080
+
+$lb = New-AzLoadBalancer `
+    -Name $lbName `
+    -ResourceGroupName $resourceGroupName `
+    -Location $location `
+    -Sku Standard `
+    -FrontendIpConfiguration $frontendIP `
+    -BackendAddressPool $bepool `
+    -Probe $probe `
+    -LoadBalancingRule $rule
+
+$bepool = Get-AzLoadBalancerBackendAddressPoolConfig `
+    -Name BackendPool `
+    -LoadBalancer $lb
+
+Write-Host "Adding VMs to the backend pool"
+$vms = Get-AzVm -ResourceGroupName $resourceGroupName | Where-Object {$_.Name.StartsWith($webVmName)}
+foreach ($vm in $vms) {
+   $nic = Get-AzNetworkInterface -ResourceGroupName $resourceGroupName | Where-Object {$_.Id -eq $vm.NetworkProfile.NetworkInterfaces.Id}
+   $ipCfg = $nic.IpConfigurations | Where-Object {$_.Primary}
+   $ipCfg.LoadBalancerBackendAddressPools.Add($bepool)
+   Set-AzNetworkInterface -NetworkInterface $nic
+}
